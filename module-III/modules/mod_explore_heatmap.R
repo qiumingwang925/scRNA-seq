@@ -46,10 +46,10 @@ mod.explore.heatmap.ui <- function(id) {
         actionButton(ns("run.heatmap"), "Generate Heatmap",
                      class = "btn-success", style = "width:100%"),
         hr(),
-        h4("Download Figure"),
+        h4("Download Figure (.png)"),
         numericInput(ns("fig.w"), "Width (inches)", value = 10, min = 2, max = 30),
         numericInput(ns("fig.h"), "Height (inches)", value = 8, min = 2, max = 30),
-        downloadButton(ns("download.heatmap"), "Download Figure", class = "btn-success")
+        downloadButton(ns("download.heatmap"), "Download Figure (.png)", class = "btn-success")
       ),
       mainPanel(width = 8,
         plotOutput(ns("plot.heatmap"), height = "800px")
@@ -206,15 +206,19 @@ mod.explore.heatmap.server <- function(id, shared.data) {
     })
 
     output$plot.heatmap <- renderPlot({
+      # pheatmap opens a temporary device while building the layout.
+      # Start the display page after it has finished and restored Shiny's device.
+      heatmap <- plot.heatmap()
       grid::grid.newpage()
-      grid::grid.draw(plot.heatmap()$gtable)
-    }, res = 96)
+      grid::grid.draw(heatmap$gtable)
+    }, res = 96, execOnResize = TRUE)
 
     output$download.heatmap <- downloadHandler(
-      filename = function() { "heatmap.pdf" },
+      filename = function() { "heatmap.png" },
       content = function(file) {
         ggsave(file, plot = plot.heatmap()$gtable,
-               width = input$fig.w, height = input$fig.h)
+               width = input$fig.w, height = input$fig.h,
+               units = "in", device = "png", dpi = 600, bg = "white")
       }
     )
   })

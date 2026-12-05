@@ -22,10 +22,10 @@ mod.explore.dot.ui <- function(id) {
         actionButton(ns("run.dot"), "Generate Dot Plot",
                      class = "btn-success", style = "width:100%"),
         hr(),
-        h4("Download Figure"),
+        h4("Download Figure (.png)"),
         numericInput(ns("fig.w"), "Width (inches)", value = 10, min = 2, max = 30),
         numericInput(ns("fig.h"), "Height (inches)", value = 6, min = 2, max = 20),
-        downloadButton(ns("download.dot"), "Download Figure", class = "btn-success")
+        downloadButton(ns("download.dot"), "Download Figure (.png)", class = "btn-success")
       ),
       mainPanel(width = 8,
         plotOutput(ns("plot.dot"), height = "800px")
@@ -98,10 +98,11 @@ mod.explore.dot.server <- function(id, shared.data) {
     output$plot.dot <- renderPlot({ plot.dot() }, res = 96)
 
     output$download.dot <- downloadHandler(
-      filename = function() { "dot_plot.pdf" },
+      filename = function() { "dot_plot.png" },
       content = function(file) {
         ggsave(file, plot = plot.dot(),
-               width = input$fig.w, height = input$fig.h)
+               width = input$fig.w, height = input$fig.h,
+               units = "in", device = "png", dpi = 600, bg = "white")
       }
     )
   })

@@ -108,10 +108,10 @@ mod.explore.umap.ui <- function(id) {
               numericInput(ns("highlight.grid.ncol"), "Grid Columns", value = 2, min = 1, max = 6)
             ),
             hr(),
-            h4("Download Figure"),
+            h4("Download Figure (.png)"),
             numericInput(ns("fig.highlight.w"), "Width (inches)", value = 8, min = 2, max = 20),
             numericInput(ns("fig.highlight.h"), "Height (inches)", value = 6, min = 2, max = 20),
-            downloadButton(ns("download.highlight"), "Download Figure", class = "btn-success")
+            downloadButton(ns("download.highlight"), "Download Figure (.png)", class = "btn-success")
           ),
           mainPanel(width = 8,
             plotOutput(ns("umap.static"), height = "800px")
@@ -150,10 +150,10 @@ mod.explore.umap.ui <- function(id) {
             actionButton(ns("run.expr"), "Generate Plot",
                          class = "btn-success", style = "width:100%"),
             hr(),
-            h4("Download Figure"),
+            h4("Download Figure (.png)"),
             numericInput(ns("fig.expr.w"), "Width (inches)", value = 8, min = 2, max = 20),
             numericInput(ns("fig.expr.h"), "Height (inches)", value = 6, min = 2, max = 20),
-            downloadButton(ns("download.expr"), "Download Figure", class = "btn-success")
+            downloadButton(ns("download.expr"), "Download Figure (.png)", class = "btn-success")
           ),
           mainPanel(width = 8,
             plotOutput(ns("plot.expr"), height = "800px")
@@ -336,10 +336,11 @@ mod.explore.umap.server <- function(id, shared.data) {
     output$umap.static <- renderPlot({ plot.highlight() }, res = 96)
 
     output$download.highlight <- downloadHandler(
-      filename = function() { "umap_highlight.pdf" },
+      filename = function() { "umap_highlight.png" },
       content = function(file) {
         ggsave(file, plot = plot.highlight(),
-               width = input$fig.highlight.w, height = input$fig.highlight.h)
+               width = input$fig.highlight.w, height = input$fig.highlight.h,
+               units = "in", device = "png", dpi = 600, bg = "white")
       }
     )
 
@@ -410,10 +411,11 @@ mod.explore.umap.server <- function(id, shared.data) {
     output$plot.expr <- renderPlot({ plot.expr() }, res = 96)
 
     output$download.expr <- downloadHandler(
-      filename = function() { "gene_expression.pdf" },
+      filename = function() { "gene_expression.png" },
       content = function(file) {
         ggsave(file, plot = plot.expr(),
-               width = input$fig.expr.w, height = input$fig.expr.h)
+               width = input$fig.expr.w, height = input$fig.expr.h,
+               units = "in", device = "png", dpi = 600, bg = "white")
       }
     )
   })

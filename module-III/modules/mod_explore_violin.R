@@ -24,10 +24,10 @@ mod.explore.violin.ui <- function(id) {
         actionButton(ns("run.vln"), "Generate Violin Plot",
                      class = "btn-success", style = "width:100%"),
         hr(),
-        h4("Download Figure"),
+        h4("Download Figure (.png)"),
         numericInput(ns("fig.w"), "Width (inches)", value = 8, min = 2, max = 20),
         numericInput(ns("fig.h"), "Height (inches)", value = 6, min = 2, max = 20),
-        downloadButton(ns("download.vln"), "Download Figure", class = "btn-success")
+        downloadButton(ns("download.vln"), "Download Figure (.png)", class = "btn-success")
       ),
       mainPanel(width = 8,
         plotOutput(ns("plot.vln"), height = "800px")
@@ -113,10 +113,11 @@ mod.explore.violin.server <- function(id, shared.data) {
     output$plot.vln <- renderPlot({ plot.vln() }, res = 96)
 
     output$download.vln <- downloadHandler(
-      filename = function() { "violin_plot.pdf" },
+      filename = function() { "violin_plot.png" },
       content = function(file) {
         ggsave(file, plot = plot.vln(),
-               width = input$fig.w, height = input$fig.h)
+               width = input$fig.w, height = input$fig.h,
+               units = "in", device = "png", dpi = 600, bg = "white")
       }
     )
   })
