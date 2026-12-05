@@ -70,7 +70,12 @@ mod.explore.umap.ui <- function(id) {
                                      "Selected cells (subset)" = "subset"),
                          selected = "full"),
             conditionalPanel(
+              condition = sprintf("input['%s'] == 'full'", ns("display.mode")),
+              explore.order.input(ns("full.order"), "Cell Type Order (drag to reorder)")
+            ),
+            conditionalPanel(
               condition = sprintf("input['%s'] == 'subset'", ns("display.mode")),
+              explore.order.input(ns("subset.order"), "Cell Type Order (drag to reorder)"),
               helpText("1. Lasso select cells in 'All cells' mode."),
               helpText("2. Switch to 'Selected cells' mode."),
               numericInput(ns("subset.pcs"), "PCs for re-UMAP", value = 30, min = 5, max = 100),
@@ -92,8 +97,7 @@ mod.explore.umap.ui <- function(id) {
       tabPanel("Highlight View",
         sidebarLayout(
           sidebarPanel(width = 4,
-            selectInput(ns("select.idents"), "Select Cell Type(s) to Highlight:",
-                        choices = NULL, multiple = TRUE),
+            explore.filter.input(ns("select.idents"), "Cell Types to Highlight (select or drag to reorder)"),
             fluidRow(
               column(6, actionButton(ns("btn.select.all"), "Select All",
                                      class = "btn-info", style = "width:100%")),
@@ -103,6 +107,7 @@ mod.explore.umap.ui <- function(id) {
             hr(),
             selectInput(ns("highlight.split.by"), "Split By (optional):",
                         choices = c("None"), selected = "None"),
+            explore.split.order.ui(ns, "highlight.split.by", "highlight.split.order"),
             conditionalPanel(
               condition = sprintf("input['%s'] != 'None'", ns("highlight.split.by")),
               numericInput(ns("highlight.grid.ncol"), "Grid Columns", value = 2, min = 1, max = 6)
@@ -132,6 +137,7 @@ mod.explore.umap.ui <- function(id) {
               textInput(ns("gene.name"), "Gene Name", placeholder = "e.g. Cd68"),
               selectInput(ns("split.by"), "Split By (optional):",
                           choices = c("None"), selected = "None"),
+              explore.split.order.ui(ns, "split.by", "split.order"),
               numericInput(ns("grid.ncol"), "Grid Columns", value = 2, min = 1, max = 6)
             ),
             # Co-expression controls
@@ -166,26 +172,35 @@ mod.explore.umap.ui <- function(id) {
 
 mod.explore.umap.server <- function(id, shared.data) {
   moduleServer(id, function(input, output, session) {
-    ns <- session$ns
-
     active.obj <- reactiveVal(NULL)
     selected.cell.ids <- reactiveVal(NULL)
 
-    # Build the default color palette from the full dataset (consistent across all sub-tabs)
     full.palette <- reactive({
       req(shared.data())
-      all.idents <- levels(shared.data())
-      pal <- scales::hue_pal()(length(all.idents))
-      names(pal) <- all.idents
-      pal
+      explore.cell.palette(shared.data())
     })
+
+    interactive.obj <- reactive({
+      req(shared.data())
+      if (identical(input$display.mode, "subset")) active.obj() else shared.data()
+    })
+
+    explore.bind.split.order(session, "highlight.split.order", reactive({
+      explore.split.levels(shared.data(), input$highlight.split.by)
+    }))
+    explore.bind.split.order(session, "split.order", reactive({
+      explore.split.levels(shared.data(), input$split.by)
+    }))
 
     # Initialize when data is uploaded
     observe({
       req(shared.data())
       active.obj(shared.data())
+      selected.cell.ids(NULL)
       ident.levels <- levels(shared.data())
-      updateSelectInput(session, "select.idents",
+      explore.update.order(session, "full.order", ident.levels)
+      explore.update.order(session, "subset.order", ident.levels)
+      updateSelectizeInput(session, "select.idents",
                         choices = ident.levels, selected = ident.levels)
       # Populate metadata selectors
       split.choices <- split.by.choices(shared.data())
@@ -242,6 +257,8 @@ mod.explore.umap.server <- function(id, shared.data) {
 
           incProgress(0.7, detail = "Done")
           active.obj(sub)
+          subset.order <- explore.ordered.levels(levels(sub), input$subset.order)
+          explore.update.order(session, "subset.order", subset.order)
           showNotification("Subset UMAP complete!", type = "default")
         }, error = function(e) {
           message("UMAP error: ", e$message)
@@ -252,30 +269,36 @@ mod.explore.umap.server <- function(id, shared.data) {
 
     # Reset to original data
     observeEvent(input$reset.umap, {
-      active.obj(shared.data())
+      obj <- shared.data()
+      req(obj)
+      active.obj(obj)
       selected.cell.ids(NULL)
+      explore.update.order(session, "full.order", levels(obj))
+      explore.update.order(session, "subset.order", levels(obj))
       updateRadioButtons(session, "display.mode", selected = "full")
     })
 
     # Render interactive UMAP
     output$umap.interactive <- renderPlotly({
-      req(active.obj())
-      obj <- active.obj()
-      slots <- detect.slots()
+      obj <- interactive.obj()
+      slots <- detect.slots.for(obj)
+      order <- if (identical(input$display.mode, "subset")) input$subset.order else input$full.order
+      levels(obj) <- explore.ordered.levels(levels(obj), order)
 
-      p <- DimPlot(obj, reduction = slots$reduction, cols = full.palette())
+      p <- DimPlot(obj, reduction = slots$reduction, cols = full.palette(), raster = FALSE)
       # Map cell barcodes to plotly customdata for lasso selection
       p$layers[[1]]$mapping$customdata <- ggplot2::aes(label = rownames(p$data))$label
 
       plotly::ggplotly(p + theme_minimal(), source = "umap.lasso") %>%
-        plotly::layout(dragmode = "lasso")
+        plotly::layout(dragmode = "lasso") %>%
+        plotly::event_register("plotly_selected")
     })
 
     # Cell stats
     output$cell.stat.box <- renderText({
-      req(active.obj())
-      paste0("Current Cell Count: ", ncol(active.obj()),
-             "\nReduction: ", detect.slots()$reduction,
+      obj <- interactive.obj()
+      paste0("Current Cell Count: ", ncol(obj),
+             "\nReduction: ", detect.slots.for(obj)$reduction,
              if (!is.null(selected.cell.ids()))
                paste0("\nSelected: ", length(selected.cell.ids()), " cells")
              else "")
@@ -287,7 +310,7 @@ mod.explore.umap.server <- function(id, shared.data) {
     observeEvent(input$btn.select.all, {
       obj <- active.obj()
       req(obj)
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(obj), selected = levels(obj))
     })
 
@@ -295,7 +318,7 @@ mod.explore.umap.server <- function(id, shared.data) {
     observeEvent(input$btn.clear.all, {
       obj <- active.obj()
       req(obj)
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(obj), selected = character(0))
     })
 
@@ -308,8 +331,10 @@ mod.explore.umap.server <- function(id, shared.data) {
 
       req(length(idents.selected) > 0)
 
-      # Build color palette: selected types keep their original color, rest are grey
-      all.idents <- levels(obj)
+      all.idents <- explore.ordered.levels(levels(obj), idents.selected)
+      levels(obj) <- all.idents
+      highlighted <- intersect(idents.selected, all.idents)
+      # Selected types keep their original color; other types stay grey.
       pal <- full.palette()
       display.pal <- setNames(rep("lightgrey", length(all.idents)), all.idents)
       for (id in idents.selected) {
@@ -319,18 +344,16 @@ mod.explore.umap.server <- function(id, shared.data) {
       split.col <- if (input$highlight.split.by == "None") NULL else input$highlight.split.by
       split.ncol <- if (is.null(split.col)) NULL else input$highlight.grid.ncol
 
-      p <- DimPlot(obj, reduction = slots$reduction, cols = display.pal,
-                   split.by = split.col, ncol = split.ncol) + theme_minimal()
-
-      # Keep only highlighted types in the legend
-      if (length(idents.selected) < length(all.idents)) {
-        p <- p + guides(color = guide_legend(override.aes = list(size = 3))) +
-          scale_color_manual(values = display.pal,
-                             breaks = idents.selected,
-                             labels = idents.selected)
+      if (!is.null(split.col)) {
+        groups <- obj[[]][[split.col]]
+        obj[[split.col]] <- factor(groups, levels = explore.ordered.levels(
+          groups, input$highlight.split.order
+        ))
       }
-
-      p
+      DimPlot(obj, reduction = slots$reduction, split.by = split.col, ncol = split.ncol) +
+        theme_minimal() +
+        scale_color_manual(values = display.pal, breaks = highlighted) +
+        guides(color = guide_legend(override.aes = list(size = 3)))
     })
 
     output$umap.static <- renderPlot({ plot.highlight() }, res = 96)
@@ -376,9 +399,11 @@ mod.explore.umap.server <- function(id, shared.data) {
           x.range <- range(umap.coords[, 1])
           y.range <- range(umap.coords[, 2])
 
-          groups <- unique(as.character(obj@meta.data[[split.col]]))
+          group.values <- obj[[]][[split.col]]
+          groups <- explore.ordered.levels(group.values, input$split.order)
+          validate(need(length(groups) > 0, "No split groups are available."))
           plot.list <- lapply(groups, function(grp) {
-            cells <- colnames(obj)[obj@meta.data[[split.col]] == grp]
+            cells <- colnames(obj)[which(group.values == grp)]
             reorder.feature.plot(obj, gene, slots$reduction, cells = cells) +
               scale_color_gradientn(colors = c("lightgrey", "blue"),
                                    limits = expr.range) +

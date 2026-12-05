@@ -6,8 +6,7 @@ mod.explore.violin.ui <- function(id) {
   tabPanel("Violin Plot",
     sidebarLayout(
       sidebarPanel(width = 4,
-        selectInput(ns("select.idents"), "Cell Type(s):",
-                    choices = NULL, multiple = TRUE),
+        explore.filter.input(ns("select.idents"), "Cell Types (select or drag to reorder)"),
         fluidRow(
           column(6, actionButton(ns("btn.select.all"), "Select All",
                                  class = "btn-info", style = "width:100%")),
@@ -21,6 +20,7 @@ mod.explore.violin.ui <- function(id) {
         checkboxInput(ns("stack"), "Stack Genes", value = FALSE),
         selectInput(ns("split.by"), "Split By (optional):",
                     choices = c("None"), selected = "None"),
+        explore.split.order.ui(ns, "split.by", "split.order"),
         actionButton(ns("run.vln"), "Generate Violin Plot",
                      class = "btn-success", style = "width:100%"),
         hr(),
@@ -39,13 +39,17 @@ mod.explore.violin.ui <- function(id) {
 
 mod.explore.violin.server <- function(id, shared.data) {
   moduleServer(id, function(input, output, session) {
+    explore.bind.split.order(session, "split.order", reactive({
+      sort(explore.split.levels(shared.data(), input$split.by))
+    }))
+
 
     # Populate cell types and metadata on data load
     observe({
       req(shared.data())
       obj <- shared.data()
       ident.levels <- levels(obj)
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = ident.levels, selected = ident.levels)
       updateSelectInput(session, "split.by",
                         choices = c("None", split.by.choices(obj)), selected = "None")
@@ -53,14 +57,14 @@ mod.explore.violin.server <- function(id, shared.data) {
 
     observeEvent(input$btn.select.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = levels(shared.data()))
     })
 
     observeEvent(input$btn.clear.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = character(0))
     })
@@ -83,19 +87,20 @@ mod.explore.violin.server <- function(id, shared.data) {
       idents.selected <- input$select.idents
       validate(need(length(idents.selected) > 0, "Please select at least one cell type."))
       obj <- subset(obj, idents = idents.selected)
+      levels(obj) <- explore.ordered.levels(levels(obj), idents.selected)
 
       split.id <- if (input$split.by == "None") NULL else input$split.by
       
-      # add color to over-write seurat color for split.by
-      split.colors <- if (input$split.by == "None") {
-        NULL
-        } else {
-        split.levels <- sort(unique(obj[[split.id]][,1]))
-        split.colors <- scales::hue_pal()(length(split.levels))
-        names(split.colors) <- split.levels
-        split.colors
+      split.colors <- NULL
+      if (!is.null(split.id)) {
+        groups <- obj[[]][[split.id]]
+        default.levels <- sort(unique(as.character(groups)))
+        split.levels <- explore.ordered.levels(default.levels, input$split.order)
+        validate(need(length(split.levels) > 0, "No split groups are available."))
+        obj[[split.id]] <- factor(groups, levels = split.levels)
+        split.colors <- setNames(scales::hue_pal()(length(default.levels)), default.levels)
+        split.colors <- split.colors[split.levels]
       }
-      
 
       withProgress(message = "Generating violin plot...", value = 0.5, {
         if (length(genes) == 1) {
@@ -104,6 +109,11 @@ mod.explore.violin.server <- function(id, shared.data) {
         } else {
           p <- VlnPlot(obj, features = genes, stack = input$stack,
                        flip = input$flip, split.by = split.id, cols = split.colors)
+        }
+        if (!is.null(split.colors)) {
+          p <- suppressMessages(p & scale_fill_manual(
+            values = split.colors, breaks = names(split.colors)
+          ))
         }
         incProgress(0.5, detail = "Done")
         p

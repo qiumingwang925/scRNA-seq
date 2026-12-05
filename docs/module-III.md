@@ -14,6 +14,10 @@ available in any order.
 > Every visualization tab downloads its figure with adjustable width and height. The Enrichment tab consumes the
 > DE tab's result, so run **Differential Expression** before **Enrichment**.
 
+Drag the labels in **Split Order** to set the panel order in UMAP Highlight View and Gene Expression, the side-by-side group order in Violin Plot, and the top-to-bottom group order within each cell type in Dot Plot. In Heatmap, use **Values** to filter metadata groups and drag the selected values to order the columns when labeling by metadata.
+
+Drag the selected cell-type labels to control their order in the UMAP Highlight legend, on the Violin and Dot Plot axes, and across Heatmap columns. When the Heatmap is labeled by metadata, cell types are ordered within each group.
+
 ---
 
 ## Step 1 — Upload Data
@@ -37,7 +41,9 @@ Color the UMAP by cell type and inspect gene expression.
 
 1. Open the **UMAP** tab
 2. **Interactive Selection**:
-- **All cells**: click **Reset Everything** to witch back from selected cell view to all cell view.
+- **All cells** displays the original UMAP. Drag the labels in **Cell Type Order** to set the legend order. All cells and Selected cells each have their own order.
+
+Interactive Selection, Highlight View, and the cell-type Heatmap annotation use the same cell-type colors.
 
 > 📷 **Screenshot:**
 > ![Screenshot for uploading file](img/module-III/02-umap-interact-all.png)

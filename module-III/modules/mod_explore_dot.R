@@ -6,8 +6,7 @@ mod.explore.dot.ui <- function(id) {
   tabPanel("Dot Plot",
     sidebarLayout(
       sidebarPanel(width = 4,
-        selectInput(ns("select.idents"), "Cell Type(s):",
-                    choices = NULL, multiple = TRUE),
+        explore.filter.input(ns("select.idents"), "Cell Types (select or drag to reorder)"),
         fluidRow(
           column(6, actionButton(ns("btn.select.all"), "Select All",
                                  class = "btn-info", style = "width:100%")),
@@ -19,6 +18,7 @@ mod.explore.dot.ui <- function(id) {
                   placeholder = "e.g. Cd68, Cx3cr1, Ccr2, Ly6c2"),
         selectInput(ns("split.by"), "Split By (optional):",
                     choices = c("None"), selected = "None"),
+        explore.split.order.ui(ns, "split.by", "split.order"),
         actionButton(ns("run.dot"), "Generate Dot Plot",
                      class = "btn-success", style = "width:100%"),
         hr(),
@@ -37,12 +37,16 @@ mod.explore.dot.ui <- function(id) {
 
 mod.explore.dot.server <- function(id, shared.data) {
   moduleServer(id, function(input, output, session) {
+    explore.bind.split.order(session, "split.order", reactive({
+      sort(explore.split.levels(shared.data(), input$split.by))
+    }))
+
 
     observe({
       req(shared.data())
       obj <- shared.data()
       ident.levels <- levels(obj)
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = ident.levels, selected = ident.levels)
       updateSelectInput(session, "split.by",
                         choices = c("None", split.by.choices(obj)), selected = "None")
@@ -50,14 +54,14 @@ mod.explore.dot.server <- function(id, shared.data) {
 
     observeEvent(input$btn.select.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = levels(shared.data()))
     })
 
     observeEvent(input$btn.clear.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = character(0))
     })
@@ -77,18 +81,21 @@ mod.explore.dot.server <- function(id, shared.data) {
       idents.selected <- input$select.idents
       validate(need(length(idents.selected) > 0, "Please select at least one cell type."))
       obj <- subset(obj, idents = idents.selected)
+      levels(obj) <- explore.ordered.levels(levels(obj), idents.selected)
 
       split.by <- if (input$split.by == "None") NULL else input$split.by
 
       withProgress(message = "Generating dot plot...", value = 0.3, {
         if (is.null(split.by)) {
-          p <- DotPlot(obj, features = genes) + RotatedAxis() + theme_classic()
+          p <- DotPlot(obj, features = genes) +
+            scale_y_discrete(limits = rev(levels(obj))) +
+            RotatedAxis() + theme_classic()
           incProgress(0.7, detail = "Done")
           p
         } else {
           # Manual computation for per-identity color scaling
           incProgress(0.2, detail = "Computing per-identity statistics")
-          p <- build.split.dot.plot(obj, genes, split.by)
+          p <- build.split.dot.plot(obj, genes, split.by, input$split.order)
           incProgress(0.5, detail = "Done")
           p
         }
@@ -110,10 +117,13 @@ mod.explore.dot.server <- function(id, shared.data) {
 
 # Compute average expression and percent expressed per cell type per split identity,
 # then render a faceted dot plot with independent color scales per identity.
-build.split.dot.plot <- function(obj, genes, split.by) {
+build.split.dot.plot <- function(obj, genes, split.by, split.order = NULL) {
   meta <- obj@meta.data
   meta$cell.type <- Idents(obj)
   meta$split.id <- as.character(meta[[split.by]])
+  default.levels <- sort(unique(meta$split.id))
+  split.levels <- explore.ordered.levels(default.levels, split.order)
+  validate(need(length(split.levels) > 0, "No split groups are available."))
 
   # Get expression data
   assay.data <- GetAssayData(obj, layer = "data")
@@ -123,7 +133,7 @@ build.split.dot.plot <- function(obj, genes, split.by) {
   for (gene in genes) {
     expr.vals <- as.numeric(assay.data[gene, ])
     for (ct in unique(meta$cell.type)) {
-      for (sid in unique(meta$split.id)) {
+      for (sid in split.levels) {
         idx <- which(meta$cell.type == ct & meta$split.id == sid)
         if (length(idx) == 0) next
         vals <- expr.vals[idx]
@@ -143,21 +153,14 @@ build.split.dot.plot <- function(obj, genes, split.by) {
   stats.df$gene <- factor(stats.df$gene, levels = genes)
 
   # Combine cell type + split identity into a single y-axis label
-  # Interleaved order (bottom to top): IM group1, IM group2, cMono group1, cMono group2, ...
   ct.levels <- levels(Idents(obj))
-  #split.levels <- unique(stats.df$split.id) 
-  split.levels <- sort(unique(obj[[split.by]][,1])) # to match the color order in VlnPlot
-  y.levels <- unlist(lapply(rev(ct.levels), function(ct) {
+  y.levels <- rev(unlist(lapply(ct.levels, function(ct) {
     paste(ct, split.levels, sep = " ")
-  }))
-
-  print(y.levels)
+  })))
   stats.df$y.label <- factor(paste(stats.df$cell.type, stats.df$split.id, sep = " "),
-                              levels = y.levels)
+                             levels = y.levels)
 
-  # Assign a distinct color per split identity, grey-scale color bar within each
-  identity.colors <- scales::hue_pal()(length(split.levels))
-  names(identity.colors) <- split.levels
+  identity.colors <- setNames(scales::hue_pal()(length(default.levels)), default.levels)
 
   # Build plot layer by layer: one geom_point + color scale per split identity
   # Only show color bar legend for the first group

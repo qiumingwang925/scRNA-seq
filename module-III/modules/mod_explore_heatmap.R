@@ -11,8 +11,7 @@ mod.explore.heatmap.ui <- function(id) {
                                  "Other Metadata Column" = "other.label"),
                      selected = "ct.label"
                      ),
-        selectInput(ns("select.idents"), "Cell Type(s):",
-                    choices = NULL, multiple = TRUE),
+        explore.filter.input(ns("select.idents"), "Cell Types (select or drag to reorder)"),
         fluidRow(
           column(6, actionButton(ns("btn.select.all"), "Select All",
                                  class = "btn-info", style = "width:100%")),
@@ -23,8 +22,8 @@ mod.explore.heatmap.ui <- function(id) {
                     choices = c("None"), selected = "None"),
         conditionalPanel(
           condition = sprintf("input['%s'] != 'None'", ns("subset.meta.col")),
-          selectInput(ns("subset.meta.vals"), "Select Value(s):",
-                      choices = NULL, multiple = TRUE)
+          explore.filter.input(ns("subset.meta.vals"), "Values (select or drag to reorder)",
+                               placeholder = "Select metadata values")
         ),
         hr(),
         radioButtons(ns("gene.mode"), "Gene Selection:",
@@ -52,7 +51,7 @@ mod.explore.heatmap.ui <- function(id) {
         downloadButton(ns("download.heatmap"), "Download Figure (.png)", class = "btn-success")
       ),
       mainPanel(width = 8,
-        plotOutput(ns("plot.heatmap"), height = "800px")
+        imageOutput(ns("plot.heatmap"), height = "800px")
       )
     )
   )
@@ -60,11 +59,15 @@ mod.explore.heatmap.ui <- function(id) {
 
 mod.explore.heatmap.server <- function(id, shared.data) {
   moduleServer(id, function(input, output, session) {
+    full.palette <- reactive({
+      req(shared.data())
+      explore.cell.palette(shared.data())
+    })
 
     observeEvent(shared.data(), {
       obj <- shared.data()
       ident.levels <- levels(obj)
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = ident.levels, selected = ident.levels)
       updateSelectInput(session, "vars.to.regress",
                         choices = vars.to.regress.choices(obj))
@@ -88,24 +91,21 @@ mod.explore.heatmap.server <- function(id, shared.data) {
     })
 
     # Cascade: metadata column -> its values
-    observeEvent(input$subset.meta.col, {
-      req(shared.data(), 
-          input$subset.meta.col,
-          input$subset.meta.col != "None")
-      vals <- unique(as.character(shared.data()@meta.data[[input$subset.meta.col]]))
-      updateSelectInput(session, "subset.meta.vals", choices = vals, selected = vals)
+    observeEvent(list(shared.data(), input$subset.meta.col), {
+      vals <- explore.split.levels(shared.data(), input$subset.meta.col)
+      updateSelectizeInput(session, "subset.meta.vals", choices = vals, selected = vals)
     })
 
     observeEvent(input$btn.select.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = levels(shared.data()))
     })
 
     observeEvent(input$btn.clear.all, {
       req(shared.data())
-      updateSelectInput(session, "select.idents",
+      updateSelectizeInput(session, "select.idents",
                         choices = levels(shared.data()),
                         selected = character(0))
     })
@@ -117,10 +117,18 @@ mod.explore.heatmap.server <- function(id, shared.data) {
       idents.selected <- input$select.idents
       validate(need(length(idents.selected) > 0, "Please select at least one cell type."))
       obj <- subset(obj, idents = idents.selected)
+      levels(obj) <- explore.ordered.levels(levels(obj), idents.selected)
       
 
-      if (input$subset.meta.col != "None" && length(input$subset.meta.vals) > 0) {
-        meta.mask <- obj@meta.data[[input$subset.meta.col]] %in% input$subset.meta.vals
+      meta.col <- input$subset.meta.col
+      meta.values <- input$subset.meta.vals
+      has.meta <- isTRUE(meta.col %in% colnames(obj[[]]))
+      if (identical(input$heatmap.label, "other.label")) {
+        validate(need(has.meta, "Please select a metadata column."))
+      }
+      if (has.meta) {
+        validate(need(length(meta.values) > 0, "Please select at least one metadata value."))
+        meta.mask <- obj[[]][[meta.col]] %in% meta.values
         cells.keep <- colnames(obj)[meta.mask]
         validate(need(length(cells.keep) > 0, "No cells match the selected metadata values."))
         obj <- subset(obj, cells = cells.keep)
@@ -172,27 +180,27 @@ mod.explore.heatmap.server <- function(id, shared.data) {
           layer = "scale.data"
         )
         
-        # Order cells by group
-        cell.label <- if (input$heatmap.label == "ct.label") {
-          obj$manual_annotation
-        }else{
-          obj[[input$subset.meta.col]][,1]
+        # Order columns by their annotation and keep cell-type colors from the full dataset.
+        annotation.colors <- NA
+        if (identical(input$heatmap.label, "ct.label")) {
+          cell.label <- droplevels(Idents(obj))
+          annotation.colors <- list(Label = full.palette()[levels(cell.label)])
+        } else {
+          groups <- obj[[]][[meta.col]]
+          cell.label <- factor(groups, levels = intersect(meta.values, as.character(groups)))
         }
-        
-        cell.order <- order(cell.label)
+        cell.order <- order(cell.label, Idents(obj))
         mat <- mat[, cell.order, drop = FALSE]
-        
-        
-        # Column annotation
-        annotation_col <- data.frame(Label = cell.label[cell.order])
-        rownames(annotation_col) <- colnames(mat)
-        
+
+        annotation_col <- data.frame(Label = cell.label[cell.order], row.names = colnames(mat))
+
         pheatmap(
           mat = mat,
           scale = "none",                # Scale only selected genes for this plot
           cluster_rows = TRUE,           # Hierarchical clustering of genes (Y-axis)
           cluster_cols = FALSE,          # Preserve cell grouping on the X-axis
           annotation_col = annotation_col,
+          annotation_colors = annotation.colors,
           show_colnames = FALSE,
           fontsize_row = 9,
           border_color = NA,
@@ -205,13 +213,22 @@ mod.explore.heatmap.server <- function(id, shared.data) {
       })
     })
 
-    output$plot.heatmap <- renderPlot({
-      # pheatmap opens a temporary device while building the layout.
-      # Start the display page after it has finished and restored Shiny's device.
+    output$plot.heatmap <- renderImage({
       heatmap <- plot.heatmap()
-      grid::grid.newpage()
-      grid::grid.draw(heatmap$gtable)
-    }, res = 96, execOnResize = TRUE)
+      width <- session$clientData[[paste0("output_", session$ns("plot.heatmap"), "_width")]]
+      if (!isTRUE(length(width) == 1L && is.finite(width) && width > 0)) width <- 800
+      file <- tempfile(fileext = ".png")
+      # Send a completed image to the browser without using plot replay.
+      tryCatch(
+        ggsave(file, plot = heatmap$gtable, width = width, height = 800,
+               units = "px", device = "png", dpi = 96, bg = "white", limitsize = FALSE),
+        error = function(e) {
+          unlink(file)
+          stop(e)
+        }
+      )
+      list(src = file, contentType = "image/png", width = "100%", alt = "Gene expression heatmap")
+    }, deleteFile = TRUE)
 
     output$download.heatmap <- downloadHandler(
       filename = function() { "heatmap.png" },
